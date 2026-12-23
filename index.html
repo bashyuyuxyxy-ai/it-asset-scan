@@ -42,6 +42,34 @@
     .status.ok { background: rgba(70,160,85,.25); color: #b9f0c0; }
     .status.err { background: rgba(210,70,70,.25); color: #ffbcbc; }
     .status.warn { background: rgba(215,155,40,.25); color: #ffe2a8; }
+    .cam-tools {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .cam-tools button {
+      min-height: 40px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .zoom-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .zoom-btn {
+      flex: 1;
+      min-height: 36px;
+      border-radius: 10px;
+      background: rgba(255,255,255,.12);
+      color: #f4ece0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .zoom-btn.active {
+      background: #609052;
+      color: #fff;
+    }
     .info-row { margin-bottom: 8px; font-size: 14px; line-height: 1.5; }
     .info-row strong { color: #b8d9a8; }
     .field-label { display: block; font-size: 13px; margin: 10px 0 6px; color: #ddd2c3; }
@@ -90,6 +118,20 @@
 
   <div class="card">
     <div id="reader"></div>
+
+    <!-- ปุ่มซูม (แสดงเมื่อกล้องรองรับการซูม) -->
+    <div id="zoomRow" class="zoom-row hidden">
+      <button type="button" class="zoom-btn active" data-zoom="1">1x</button>
+      <button type="button" class="zoom-btn" data-zoom="2">2x (QR เล็ก)</button>
+      <button type="button" class="zoom-btn" data-zoom="3">3x</button>
+    </div>
+
+    <!-- ปุ่มถ่ายรูปสแกนด้วยกล้องหลักของเครื่อง (แก้ปัญหา QR เล็ก/เบลอ) -->
+    <div class="cam-tools">
+      <button id="photoScanBtn" class="btn-secondary" type="button">ถ่ายรูปสแกน (QR เล็ก)</button>
+      <input id="photoFileInput" type="file" accept="image/*" capture="environment" class="hidden">
+    </div>
+
     <div id="scanStatus" class="status">กำลังเปิดกล้อง... เล็งไปที่ QR Code</div>
   </div>
 
@@ -116,16 +158,16 @@
     </div>
   </div>
 
-  <!-- การ์ดเพิ่มเข้าทะเบียนเพิ่มเติม เมื่อไม่พบในชีตหลัก -->
+  <!-- การ์ดเพิ่มเข้าทะเบียนเพิ่มเติม เมื่อไม่พบในชีตหลัก (เว้นว่างได้ทุกช่อง) -->
   <div id="addExtraCard" class="card hidden">
     <h2>ไม่พบในทะเบียนหลัก — เพิ่มเข้าทะเบียนเพิ่มเติม</h2>
-    <label class="field-label" for="extraCode">รหัส QR / เลขครุภัณฑ์</label>
+    <label class="field-label" for="extraCode">รหัส QR / เลขครุภัณฑ์ (ไม่บังคับ)</label>
     <input id="extraCode" type="text" placeholder="รหัสที่สแกนได้">
 
-    <label class="field-label" for="extraName">ชื่อ / รายละเอียดครุภัณฑ์ *</label>
+    <label class="field-label" for="extraName">ชื่อ / รายละเอียดครุภัณฑ์ (ไม่บังคับ)</label>
     <input id="extraName" type="text" placeholder="เช่น เครื่องคอมพิวเตอร์, จอภาพ">
 
-    <label class="field-label" for="extraDept">หน่วยงานที่พบ</label>
+    <label class="field-label" for="extraDept">หน่วยงานที่พบ (ไม่บังคับ)</label>
     <select id="extraDept"></select>
 
     <label class="field-label" for="extraNote">หมายเหตุ (ไม่บังคับ)</label>
@@ -153,6 +195,9 @@
     const extraDeptSelect = document.getElementById('extraDept');
     const saveBtn = document.getElementById('saveBtn');
     const saveExtraBtn = document.getElementById('saveExtraBtn');
+    const zoomRow = document.getElementById('zoomRow');
+    const photoScanBtn = document.getElementById('photoScanBtn');
+    const photoFileInput = document.getElementById('photoFileInput');
 
     function setStatus(msg, type) {
       statusEl.textContent = msg;
@@ -184,7 +229,6 @@
       try {
         const data = await callGas({ action: 'lookup', code: decodedText });
 
-        // กรณีไม่พบในทะเบียนหลัก -> เปิดฟอร์มเพิ่มเข้าทะเบียนเพิ่มเติม
         if (data && data.notFound) {
           confirmCard.classList.add('hidden');
           document.getElementById('extraCode').value = data.code || decodedText;
@@ -205,7 +249,6 @@
           return;
         }
 
-        // กรณีพบในทะเบียนหลัก -> เปิดการ์ดยืนยันผลสำรวจ
         addExtraCard.classList.add('hidden');
         currentAsset = data.asset;
         document.getElementById('cName').textContent = currentAsset.assetName || '-';
@@ -288,11 +331,6 @@
       const department = extraDeptSelect.value;
       const note = document.getElementById('extraNote').value.trim();
 
-      if (!code || !assetName) {
-        setStatus('กรุณากรอกรหัสและชื่อครุภัณฑ์ก่อนบันทึก', 'err');
-        return;
-      }
-
       saveExtraBtn.disabled = true;
       saveExtraBtn.textContent = 'กำลังบันทึก...';
 
@@ -324,17 +362,81 @@
       }
     });
 
+    // ตั้งค่าปุ่มซูมถ้ากล้องรองรับ
+    function setupZoomControls() {
+      try {
+        const caps = html5QrCode.getRunningTrackCameraCapabilities();
+        const zoomFeature = caps && caps.zoomFeature ? caps.zoomFeature() : null;
+        if (!zoomFeature || !zoomFeature.isSupported()) return;
+
+        const minZ = zoomFeature.min() || 1;
+        const maxZ = zoomFeature.max() || 1;
+        if (maxZ <= 1.2) return;
+
+        zoomRow.classList.remove('hidden');
+        zoomRow.querySelectorAll('.zoom-btn').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const target = Math.min(Math.max(Number(btn.dataset.zoom), minZ), maxZ);
+            try {
+              await zoomFeature.apply(target);
+              zoomRow.querySelectorAll('.zoom-btn').forEach(b => b.classList.remove('active'));
+              btn.classList.add('active');
+            } catch (_) {}
+          });
+        });
+      } catch (_) {}
+    }
+
+    // ถ่ายรูปสแกนด้วยกล้องหลักของมือถือ (สำหรับ QR ดวงเล็กมาก)
+    photoScanBtn.addEventListener('click', () => {
+      photoFileInput.value = '';
+      photoFileInput.click();
+    });
+
+    photoFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      setStatus('กำลังอ่าน QR จากรูปถ่าย...');
+      try {
+        try { await html5QrCode.stop(); } catch (_) {}
+        const decodedText = await html5QrCode.scanFile(file, false);
+        await startLiveCamera();
+        onScanSuccess(decodedText);
+      } catch (err) {
+        setStatus('อ่าน QR จากรูปไม่สำเร็จ ลองถ่ายให้ชัดและใกล้ขึ้นอีกนิด', 'err');
+        await startLiveCamera();
+      }
+    });
+
+    async function startLiveCamera() {
+      try {
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          {
+            fps: 15,
+            qrbox: { width: 250, height: 250 },
+            formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+            videoConstraints: {
+              facingMode: 'environment',
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              focusMode: 'continuous'
+            }
+          },
+          onScanSuccess
+        );
+        setupZoomControls();
+        setStatus('พร้อมสแกน เล็งกล้องไปที่ QR Code');
+      } catch (err) {
+        setStatus('เปิดกล้องไม่ได้: ' + err, 'err');
+      }
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
       html5QrCode = new Html5Qrcode('reader');
-      html5QrCode.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 230, height: 230 } },
-        onScanSuccess
-      ).then(() => {
-        setStatus('พร้อมสแกน เล็งกล้องไปที่ QR Code');
-      }).catch(err => {
-        setStatus('เปิดกล้องไม่ได้: ' + err, 'err');
-      });
+      startLiveCamera();
     });
   </script>
 </body>
