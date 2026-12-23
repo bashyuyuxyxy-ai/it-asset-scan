@@ -222,6 +222,11 @@
     async function onScanSuccess(decodedText) {
       if (isBusy) return;
       isBusy = true;
+
+      // ตัดเอาเฉพาะเลข Asset ID จากลิงก์ 10789.gtwoffice.com
+      const urlMatch = String(decodedText).match(/10789\.gtwoffice\.com\/.*assetinfomation\/(\d+)/i);
+      if (urlMatch) decodedText = urlMatch[1];
+
       try { await html5QrCode.pause(true); } catch (_) {}
 
       setStatus('กำลังค้นหารหัส: ' + decodedText + ' ...');
