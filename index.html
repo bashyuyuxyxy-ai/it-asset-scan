@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>สแกน QR สำรวจครุภัณฑ์ IT</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #1f1c18;
+      color: #f4ece0;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 12px;
+      text-align: center;
+    }
+    .card {
+      max-width: 480px;
+      margin: 0 auto 14px;
+      padding: 16px;
+      border-radius: 18px;
+      background: rgba(255,255,255,.08);
+      border: 1px solid rgba(255,255,255,.14);
+    }
+    #reader {
+      width: 100%;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #000;
+    }
+    .hidden { display: none !important; }
+    .status {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 14px;
+      text-align: center;
+      background: rgba(255,255,255,.08);
+    }
+    .status.ok { background: rgba(70,160,85,.25); color: #b9f0c0; }
+    .status.err { background: rgba(210,70,70,.25); color: #ffbcbc; }
+    .info-row { margin-bottom: 8px; font-size: 14px; line-height: 1.5; }
+    .info-row strong { color: #b8d9a8; }
+    .choice { display: grid; gap: 8px; margin: 14px 0; }
+    .choice label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,.08);
+      font-size: 15px;
+      cursor: pointer;
+    }
+    .choice input { width: 20px; height: 20px; accent-color: #6d9664; }
+    select, input[type="text"] {
+      width: 100%;
+      height: 46px;
+      padding: 0 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.25);
+      background: #2b2721;
+      color: #fff;
+      font-size: 16px;
+      margin-bottom: 12px;
+    }
+    .actions { display: grid; gap: 8px; margin-top: 10px; }
+    button {
+      width: 100%;
+      min-height: 48px;
+      border: 0;
+      border-radius: 12px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: linear-gradient(135deg,#609052,#315b42); color: #fff; }
+    .btn-secondary { background: rgba(255,255,255,.15); color: #f4ece0; }
+    button:disabled { opacity: .55; }
+  </style>
+</head>
+<body>
+
+  <h1>สแกน QR สำรวจครุภัณฑ์</h1>
+
+  <div class="card">
+    <div id="reader"></div>
+    <div id="scanStatus" class="status">กำลังเปิดกล้อง... เล็งไปที่ QR Code</div>
+  </div>
+
+  <div id="confirmCard" class="card hidden">
+    <div class="info-row">ชื่อ: <strong id="cName">-</strong></div>
+    <div class="info-row">เลขครุภัณฑ์: <strong id="cNo">-</strong></div>
+    <div class="info-row">Asset ID: <strong id="cId">-</strong></div>
+    <div class="info-row">หน่วยงานปัจจุบัน: <strong id="cDept">-</strong></div>
+    <div class="info-row">สถานะเดิม: <strong id="cStatus">-</strong></div>
+
+    <div class="choice">
+      <label><input type="radio" name="match" value="yes" checked> ถูกต้อง ตรงกับหน่วยงานปัจจุบัน</label>
+      <label><input type="radio" name="match" value="no"> ไม่ถูกต้อง ต้องเปลี่ยนหน่วยงาน</label>
+    </div>
+
+    <div id="newDeptWrap" class="hidden">
+      <select id="newDeptSelect"></select>
+    </div>
+
+    <div class="actions">
+      <button id="saveBtn" class="btn-primary" type="button">บันทึกผลสำรวจ</button>
+      <button id="cancelBtn" class="btn-secondary" type="button">สแกนตัวถัดไป</button>
+    </div>
+  </div>
+
+  <script>
+    // ====== แก้ 2 บรรทัดนี้ ======
+    const GAS_WEB_APP_URL = 'วาง_WEB_APP_URL_ของคุณที่นี่';
+    const SCAN_SECRET_KEY = 'IT2026_SCAN_KEY';
+    // =============================
+
+    let html5QrCode = null;
+    let currentAsset = null;
+    let isBusy = false;
+
+    const statusEl = document.getElementById('scanStatus');
+    const confirmCard = document.getElementById('confirmCard');
+    const newDeptWrap = document.getElementById('newDeptWrap');
+    const newDeptSelect = document.getElementById('newDeptSelect');
+    const saveBtn = document.getElementById('saveBtn');
+
+    function setStatus(msg, type) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status' + (type ? ' ' + type : '');
+    }
+
+    async function callGas(payload) {
+      const res = await fetch(GAS_WEB_APP_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, key: SCAN_SECRET_KEY })
+      });
+      return res.json();
+    }
+
+    document.querySelectorAll('input[name="match"]').forEach(r => {
+      r.addEventListener('change', () => {
+        newDeptWrap.classList.toggle('hidden', r.value !== 'no' || !r.checked);
+      });
+    });
+
+    async function onScanSuccess(decodedText) {
+      if (isBusy) return;
+      isBusy = true;
+      try { await html5QrCode.pause(true); } catch (_) {}
+
+      setStatus('กำลังค้นหารหัส: ' + decodedText + ' ...');
+
+      try {
+        const data = await callGas({ action: 'lookup', code: decodedText });
+        if (!data || !data.success) {
+          setStatus(data?.message || 'ไม่พบข้อมูลครุภัณฑ์', 'err');
+          isBusy = false;
+          setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 1800);
+          return;
+        }
+
+        currentAsset = data.asset;
+        document.getElementById('cName').textContent = currentAsset.assetName || '-';
+        document.getElementById('cNo').textContent = currentAsset.assetNumber || '-';
+        document.getElementById('cId').textContent = currentAsset.assetId || '-';
+        document.getElementById('cDept').textContent = currentAsset.department || '-';
+        document.getElementById('cStatus').textContent = currentAsset.inspectionStatus || 'รอตรวจ';
+
+        newDeptSelect.innerHTML = '<option value="">เลือกหน่วยงานที่ตรวจพบจริง</option>' +
+          (data.departments || []).map(d => `<option value="${d}">${d}</option>`).join('');
+
+        document.querySelector('input[name="match"][value="yes"]').checked = true;
+        newDeptWrap.classList.add('hidden');
+        confirmCard.classList.remove('hidden');
+        setStatus('พบข้อมูลแล้ว กรุณาตรวจสอบและกดบันทึก', 'ok');
+      } catch (err) {
+        setStatus('เชื่อมต่อไม่สำเร็จ: ' + err.message, 'err');
+        isBusy = false;
+        setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 2000);
+      }
+    }
+
+    function resumeScanning() {
+      currentAsset = null;
+      isBusy = false;
+      confirmCard.classList.add('hidden');
+      setStatus('เล็งไปที่ QR Code ตัวถัดไป...');
+      try { html5QrCode.resume(); } catch (_) {}
+    }
+
+    document.getElementById('cancelBtn').addEventListener('click', resumeScanning);
+
+    saveBtn.addEventListener('click', async () => {
+      if (!currentAsset) return;
+      const match = document.querySelector('input[name="match"]:checked')?.value || 'yes';
+      const actualDepartment = match === 'yes' ? currentAsset.department : newDeptSelect.value;
+
+      if (match === 'no' && !actualDepartment) {
+        setStatus('กรุณาเลือกหน่วยงานที่ตรวจพบจริง', 'err');
+        return;
+      }
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'กำลังบันทึก...';
+
+      try {
+        const res = await callGas({
+          action: 'save',
+          rowNumber: currentAsset.rowNumber,
+          match: match,
+          actualDepartment: actualDepartment,
+          scannerName: 'QR-Scanner'
+        });
+
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'บันทึกผลสำรวจ';
+
+        if (!res || !res.success) {
+          setStatus(res?.message || 'บันทึกไม่สำเร็จ', 'err');
+          return;
+        }
+
+        setStatus(res.message || 'บันทึกเรียบร้อยแล้ว ✓', 'ok');
+        confirmCard.classList.add('hidden');
+        currentAsset = null;
+        isBusy = false;
+        setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 1200);
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'บันทึกผลสำรวจ';
+        setStatus('บันทึกไม่สำเร็จ: ' + err.message, 'err');
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      html5QrCode = new Html5Qrcode('reader');
+      html5QrCode.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 230, height: 230 } },
+        onScanSuccess
+      ).then(() => {
+        setStatus('พร้อมสแกน เล็งกล้องไปที่ QR Code');
+      }).catch(err => {
+        setStatus('เปิดกล้องไม่ได้: ' + err, 'err');
+      });
+    });
+  </script>
+</body>
+</html>
