@@ -48,7 +48,8 @@
       margin-top: 10px;
     }
     .cam-tools button {
-      min-height: 40px;
+      flex: 1;
+      min-height: 42px;
       font-size: 13px;
       font-weight: 600;
     }
@@ -69,6 +70,25 @@
     .zoom-btn.active {
       background: #609052;
       color: #fff;
+    }
+    .btn-torch-on {
+      background: #c98b2c !important;
+      color: #fff !important;
+    }
+    .manual-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .manual-row input[type="text"] {
+      flex: 1;
+      margin-bottom: 0;
+    }
+    .manual-row button {
+      width: auto;
+      padding: 0 18px;
+      min-height: 46px;
+      white-space: nowrap;
     }
     .info-row { margin-bottom: 8px; font-size: 14px; line-height: 1.5; }
     .info-row strong { color: #b8d9a8; }
@@ -126,10 +146,17 @@
       <button type="button" class="zoom-btn" data-zoom="3">3x</button>
     </div>
 
-    <!-- ปุ่มถ่ายรูปสแกนด้วยกล้องหลักของเครื่อง (แก้ปัญหา QR เล็ก/เบลอ) -->
+    <!-- ปุ่มถ่ายรูปสแกน + ปุ่มไฟฉาย -->
     <div class="cam-tools">
       <button id="photoScanBtn" class="btn-secondary" type="button">ถ่ายรูปสแกน (QR เล็ก)</button>
+      <button id="torchBtn" class="btn-secondary hidden" type="button">เปิดไฟฉาย</button>
       <input id="photoFileInput" type="file" accept="image/*" capture="environment" class="hidden">
+    </div>
+
+    <!-- ช่องพิมพ์รหัสค้นหาเอง (สำรองกรณีสติกเกอร์ขาด/ลอก/ไม่ชัด) -->
+    <div class="manual-row">
+      <input id="manualCodeInput" type="text" placeholder="พิมพ์ Asset ID หรือเลขครุภัณฑ์..." enterkeyhint="search">
+      <button id="manualSearchBtn" class="btn-primary" type="button">ค้นหา</button>
     </div>
 
     <div id="scanStatus" class="status">กำลังเปิดกล้อง... เล็งไปที่ QR Code</div>
@@ -186,6 +213,7 @@
     let html5QrCode = null;
     let currentAsset = null;
     let isBusy = false;
+    let torchOn = false;
 
     const statusEl = document.getElementById('scanStatus');
     const confirmCard = document.getElementById('confirmCard');
@@ -196,8 +224,11 @@
     const saveBtn = document.getElementById('saveBtn');
     const saveExtraBtn = document.getElementById('saveExtraBtn');
     const zoomRow = document.getElementById('zoomRow');
+    const torchBtn = document.getElementById('torchBtn');
     const photoScanBtn = document.getElementById('photoScanBtn');
     const photoFileInput = document.getElementById('photoFileInput');
+    const manualCodeInput = document.getElementById('manualCodeInput');
+    const manualSearchBtn = document.getElementById('manualSearchBtn');
 
     function setStatus(msg, type) {
       statusEl.textContent = msg;
@@ -279,6 +310,7 @@
     function resumeScanning() {
       currentAsset = null;
       isBusy = false;
+      manualCodeInput.value = '';
       confirmCard.classList.add('hidden');
       addExtraCard.classList.add('hidden');
       setStatus('เล็งไปที่ QR Code ตัวถัดไป...');
@@ -287,6 +319,21 @@
 
     document.getElementById('cancelBtn').addEventListener('click', resumeScanning);
     document.getElementById('cancelExtraBtn').addEventListener('click', resumeScanning);
+
+    // ค้นหาด้วยการพิมพ์รหัสเอง
+    function handleManualSearch() {
+      const val = manualCodeInput.value.trim();
+      if (!val) {
+        setStatus('กรุณาพิมพ์ Asset ID หรือเลขครุภัณฑ์ก่อนกดค้นหา', 'err');
+        return;
+      }
+      isBusy = false;
+      onScanSuccess(val);
+    }
+    manualSearchBtn.addEventListener('click', handleManualSearch);
+    manualCodeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') handleManualSearch();
+    });
 
     saveBtn.addEventListener('click', async () => {
       if (!currentAsset) return;
@@ -322,6 +369,7 @@
         confirmCard.classList.add('hidden');
         currentAsset = null;
         isBusy = false;
+        manualCodeInput.value = '';
         setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 1200);
       } catch (err) {
         saveBtn.disabled = false;
@@ -359,6 +407,7 @@
         setStatus(res.message || 'เพิ่มเข้าทะเบียนเพิ่มเติมแล้ว ✓', 'ok');
         addExtraCard.classList.add('hidden');
         isBusy = false;
+        manualCodeInput.value = '';
         setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 1400);
       } catch (err) {
         saveExtraBtn.disabled = false;
@@ -367,28 +416,46 @@
       }
     });
 
-    // ตั้งค่าปุ่มซูมถ้ากล้องรองรับ
-    function setupZoomControls() {
+    // ตั้งค่าปุ่มซูมและไฟฉาย (ถ้ากล้องรองรับ)
+    function setupCameraControls() {
       try {
         const caps = html5QrCode.getRunningTrackCameraCapabilities();
+
+        // ซูม
         const zoomFeature = caps && caps.zoomFeature ? caps.zoomFeature() : null;
-        if (!zoomFeature || !zoomFeature.isSupported()) return;
+        if (zoomFeature && zoomFeature.isSupported()) {
+          const minZ = zoomFeature.min() || 1;
+          const maxZ = zoomFeature.max() || 1;
+          if (maxZ > 1.2) {
+            zoomRow.classList.remove('hidden');
+            zoomRow.querySelectorAll('.zoom-btn').forEach(btn => {
+              btn.addEventListener('click', async () => {
+                const target = Math.min(Math.max(Number(btn.dataset.zoom), minZ), maxZ);
+                try {
+                  await zoomFeature.apply(target);
+                  zoomRow.querySelectorAll('.zoom-btn').forEach(b => b.classList.remove('active'));
+                  btn.classList.add('active');
+                } catch (_) {}
+              });
+            });
+          }
+        }
 
-        const minZ = zoomFeature.min() || 1;
-        const maxZ = zoomFeature.max() || 1;
-        if (maxZ <= 1.2) return;
-
-        zoomRow.classList.remove('hidden');
-        zoomRow.querySelectorAll('.zoom-btn').forEach(btn => {
-          btn.addEventListener('click', async () => {
-            const target = Math.min(Math.max(Number(btn.dataset.zoom), minZ), maxZ);
+        // ไฟฉาย (Torch)
+        const torchFeature = caps && caps.torchFeature ? caps.torchFeature() : null;
+        if (torchFeature && torchFeature.isSupported()) {
+          torchBtn.classList.remove('hidden');
+          torchBtn.onclick = async () => {
+            torchOn = !torchOn;
             try {
-              await zoomFeature.apply(target);
-              zoomRow.querySelectorAll('.zoom-btn').forEach(b => b.classList.remove('active'));
-              btn.classList.add('active');
-            } catch (_) {}
-          });
-        });
+              await torchFeature.apply(torchOn);
+              torchBtn.textContent = torchOn ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย';
+              torchBtn.classList.toggle('btn-torch-on', torchOn);
+            } catch (_) {
+              torchOn = !torchOn;
+            }
+          };
+        }
       } catch (_) {}
     }
 
@@ -409,18 +476,24 @@
         await startLiveCamera();
         onScanSuccess(decodedText);
       } catch (err) {
-        setStatus('อ่าน QR จากรูปไม่สำเร็จ ลองถ่ายให้ชัดและใกล้ขึ้นอีกนิด', 'err');
+        setStatus('อ่าน QR จากรูปไม่สำเร็จ ลองถ่ายให้ชัดหรือพิมพ์รหัสค้นหาด้านล่างแทน', 'err');
         await startLiveCamera();
       }
     });
 
     async function startLiveCamera() {
+      torchOn = false;
+      torchBtn.textContent = 'เปิดไฟฉาย';
+      torchBtn.classList.remove('btn-torch-on');
       try {
         await html5QrCode.start(
           { facingMode: 'environment' },
           {
             fps: 15,
-            qrbox: { width: 250, height: 250 },
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+              const size = Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.75);
+              return { width: Math.max(size, 200), height: Math.max(size, 200) };
+            },
             formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
             experimentalFeatures: { useBarCodeDetectorIfSupported: true },
             videoConstraints: {
@@ -432,7 +505,7 @@
           },
           onScanSuccess
         );
-        setupZoomControls();
+        setupCameraControls();
         setStatus('พร้อมสแกน เล็งกล้องไปที่ QR Code');
       } catch (err) {
         setStatus('เปิดกล้องไม่ได้: ' + err, 'err');
