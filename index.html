@@ -14,11 +14,8 @@
       background: #1f1c18;
       color: #f4ece0;
     }
-    h1 {
-      font-size: 20px;
-      margin: 0 0 12px;
-      text-align: center;
-    }
+    h1 { font-size: 20px; margin: 0 0 12px; text-align: center; }
+    h2 { font-size: 16px; margin: 0 0 10px; color: #f6d38c; }
     .card {
       max-width: 480px;
       margin: 0 auto 14px;
@@ -44,8 +41,10 @@
     }
     .status.ok { background: rgba(70,160,85,.25); color: #b9f0c0; }
     .status.err { background: rgba(210,70,70,.25); color: #ffbcbc; }
+    .status.warn { background: rgba(215,155,40,.25); color: #ffe2a8; }
     .info-row { margin-bottom: 8px; font-size: 14px; line-height: 1.5; }
     .info-row strong { color: #b8d9a8; }
+    .field-label { display: block; font-size: 13px; margin: 10px 0 6px; color: #ddd2c3; }
     .choice { display: grid; gap: 8px; margin: 14px 0; }
     .choice label {
       display: flex;
@@ -67,9 +66,9 @@
       background: #2b2721;
       color: #fff;
       font-size: 16px;
-      margin-bottom: 12px;
+      margin-bottom: 8px;
     }
-    .actions { display: grid; gap: 8px; margin-top: 10px; }
+    .actions { display: grid; gap: 8px; margin-top: 12px; }
     button {
       width: 100%;
       min-height: 48px;
@@ -80,6 +79,7 @@
       cursor: pointer;
     }
     .btn-primary { background: linear-gradient(135deg,#609052,#315b42); color: #fff; }
+    .btn-warn { background: linear-gradient(135deg,#c98b2c,#8a5a14); color: #fff; }
     .btn-secondary { background: rgba(255,255,255,.15); color: #f4ece0; }
     button:disabled { opacity: .55; }
   </style>
@@ -93,6 +93,7 @@
     <div id="scanStatus" class="status">กำลังเปิดกล้อง... เล็งไปที่ QR Code</div>
   </div>
 
+  <!-- การ์ดยืนยันเมื่อพบในทะเบียนหลัก -->
   <div id="confirmCard" class="card hidden">
     <div class="info-row">ชื่อ: <strong id="cName">-</strong></div>
     <div class="info-row">เลขครุภัณฑ์: <strong id="cNo">-</strong></div>
@@ -115,11 +116,30 @@
     </div>
   </div>
 
+  <!-- การ์ดเพิ่มเข้าทะเบียนเพิ่มเติม เมื่อไม่พบในชีตหลัก -->
+  <div id="addExtraCard" class="card hidden">
+    <h2>ไม่พบในทะเบียนหลัก — เพิ่มเข้าทะเบียนเพิ่มเติม</h2>
+    <label class="field-label" for="extraCode">รหัส QR / เลขครุภัณฑ์</label>
+    <input id="extraCode" type="text" placeholder="รหัสที่สแกนได้">
+
+    <label class="field-label" for="extraName">ชื่อ / รายละเอียดครุภัณฑ์ *</label>
+    <input id="extraName" type="text" placeholder="เช่น เครื่องคอมพิวเตอร์, จอภาพ">
+
+    <label class="field-label" for="extraDept">หน่วยงานที่พบ</label>
+    <select id="extraDept"></select>
+
+    <label class="field-label" for="extraNote">หมายเหตุ (ไม่บังคับ)</label>
+    <input id="extraNote" type="text" placeholder="เช่น รอเชื่อมโยงกับทะเบียนหลัก">
+
+    <div class="actions">
+      <button id="saveExtraBtn" class="btn-warn" type="button">บันทึกเข้าทะเบียนเพิ่มเติม</button>
+      <button id="cancelExtraBtn" class="btn-secondary" type="button">ยกเลิก / สแกนตัวถัดไป</button>
+    </div>
+  </div>
+
   <script>
-    // ====== แก้ 2 บรรทัดนี้ ======
-    const GAS_WEB_APP_URL = 'วาง_WEB_APP_URL_ของคุณที่นี่';
-    const SCAN_SECRET_KEY = 'IT2026_SCAN_KEY';
-    // =============================
+    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwyhEtZAEiz-CJcflfN_eSGWN1A4rjeTRuVN0lYRyWivjuJl4O1jPqTKLznf23fIrYPAA/exec';
+    const SCAN_SECRET_KEY = 'admin10789';
 
     let html5QrCode = null;
     let currentAsset = null;
@@ -127,9 +147,12 @@
 
     const statusEl = document.getElementById('scanStatus');
     const confirmCard = document.getElementById('confirmCard');
+    const addExtraCard = document.getElementById('addExtraCard');
     const newDeptWrap = document.getElementById('newDeptWrap');
     const newDeptSelect = document.getElementById('newDeptSelect');
+    const extraDeptSelect = document.getElementById('extraDept');
     const saveBtn = document.getElementById('saveBtn');
+    const saveExtraBtn = document.getElementById('saveExtraBtn');
 
     function setStatus(msg, type) {
       statusEl.textContent = msg;
@@ -160,13 +183,30 @@
 
       try {
         const data = await callGas({ action: 'lookup', code: decodedText });
+
+        // กรณีไม่พบในทะเบียนหลัก -> เปิดฟอร์มเพิ่มเข้าทะเบียนเพิ่มเติม
+        if (data && data.notFound) {
+          confirmCard.classList.add('hidden');
+          document.getElementById('extraCode').value = data.code || decodedText;
+          document.getElementById('extraName').value = '';
+          document.getElementById('extraNote').value = '';
+          extraDeptSelect.innerHTML = '<option value="">เลือกหน่วยงาน (ไม่บังคับ)</option>' +
+            (data.departments || []).map(d => `<option value="${d}">${d}</option>`).join('');
+
+          addExtraCard.classList.remove('hidden');
+          setStatus('ไม่พบในทะเบียนหลัก สามารถเพิ่มเข้าทะเบียนเพิ่มเติมได้เลย', 'warn');
+          return;
+        }
+
         if (!data || !data.success) {
-          setStatus(data?.message || 'ไม่พบข้อมูลครุภัณฑ์', 'err');
+          setStatus(data?.message || 'เกิดข้อผิดพลาดในการค้นหา', 'err');
           isBusy = false;
           setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 1800);
           return;
         }
 
+        // กรณีพบในทะเบียนหลัก -> เปิดการ์ดยืนยันผลสำรวจ
+        addExtraCard.classList.add('hidden');
         currentAsset = data.asset;
         document.getElementById('cName').textContent = currentAsset.assetName || '-';
         document.getElementById('cNo').textContent = currentAsset.assetNumber || '-';
@@ -192,11 +232,13 @@
       currentAsset = null;
       isBusy = false;
       confirmCard.classList.add('hidden');
+      addExtraCard.classList.add('hidden');
       setStatus('เล็งไปที่ QR Code ตัวถัดไป...');
       try { html5QrCode.resume(); } catch (_) {}
     }
 
     document.getElementById('cancelBtn').addEventListener('click', resumeScanning);
+    document.getElementById('cancelExtraBtn').addEventListener('click', resumeScanning);
 
     saveBtn.addEventListener('click', async () => {
       if (!currentAsset) return;
@@ -237,6 +279,48 @@
         saveBtn.disabled = false;
         saveBtn.textContent = 'บันทึกผลสำรวจ';
         setStatus('บันทึกไม่สำเร็จ: ' + err.message, 'err');
+      }
+    });
+
+    saveExtraBtn.addEventListener('click', async () => {
+      const code = document.getElementById('extraCode').value.trim();
+      const assetName = document.getElementById('extraName').value.trim();
+      const department = extraDeptSelect.value;
+      const note = document.getElementById('extraNote').value.trim();
+
+      if (!code || !assetName) {
+        setStatus('กรุณากรอกรหัสและชื่อครุภัณฑ์ก่อนบันทึก', 'err');
+        return;
+      }
+
+      saveExtraBtn.disabled = true;
+      saveExtraBtn.textContent = 'กำลังบันทึก...';
+
+      try {
+        const res = await callGas({
+          action: 'addExtra',
+          code: code,
+          assetName: assetName,
+          department: department,
+          note: note
+        });
+
+        saveExtraBtn.disabled = false;
+        saveExtraBtn.textContent = 'บันทึกเข้าทะเบียนเพิ่มเติม';
+
+        if (!res || !res.success) {
+          setStatus(res?.message || 'เพิ่มข้อมูลไม่สำเร็จ', 'err');
+          return;
+        }
+
+        setStatus(res.message || 'เพิ่มเข้าทะเบียนเพิ่มเติมแล้ว ✓', 'ok');
+        addExtraCard.classList.add('hidden');
+        isBusy = false;
+        setTimeout(() => { try { html5QrCode.resume(); } catch (_) {} }, 1400);
+      } catch (err) {
+        saveExtraBtn.disabled = false;
+        saveExtraBtn.textContent = 'บันทึกเข้าทะเบียนเพิ่มเติม';
+        setStatus('เพิ่มข้อมูลไม่สำเร็จ: ' + err.message, 'err');
       }
     });
 
